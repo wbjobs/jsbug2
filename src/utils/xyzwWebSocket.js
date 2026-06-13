@@ -441,6 +441,7 @@ export class XyzwWebSocketClient {
     this.sendQueue = [];
     this.sendQueueTimer = null;
     this.heartbeatTimer = null;
+    this.heartbeatFirstTimer = null;
     this.heartbeatInterval = heartbeatMs;
     this.sendCache = $CacheManager.getCache(this.url, { timeout: 1000 });
 
@@ -903,22 +904,24 @@ export class XyzwWebSocketClient {
 
   /** 设置心跳 */
   _setupHeartbeat() {
-    // 延迟3秒后开始发送第一个心跳，避免连接刚建立就发送
-    setTimeout(() => {
-      if (this.connected && this.socket?.readyState === WebSocket.OPEN) {
-        wsLogger.debug("开始发送首次心跳");
-        this.sendHeartbeat();
-      }
-    }, 3000);
+    // 延迟3秒后发送第一个心跳，并在首个心跳完成后再启动定期心跳，
+    // 避免“首次心跳”与定时器首个 tick 同时触发导致心跳重复发送（seq/ack 错乱、被服务端断开）
+    this.heartbeatFirstTimer = setTimeout(() => {
+      this.heartbeatFirstTimer = null;
+      if (!this.connected || this.socket?.readyState !== WebSocket.OPEN) return;
 
-    // 设置定期心跳
-    this.heartbeatTimer = setInterval(() => {
-      if (this.connected && this.socket?.readyState === WebSocket.OPEN) {
-        this.sendHeartbeat();
-      } else {
-        wsLogger.warn("心跳检查失败: 连接状态异常");
-      }
-    }, this.heartbeatInterval);
+      wsLogger.debug("开始发送首次心跳");
+      this.sendHeartbeat();
+
+      // 首个心跳发送之后再启动定期心跳，确保两者不会在同一时刻触发
+      this.heartbeatTimer = setInterval(() => {
+        if (this.connected && this.socket?.readyState === WebSocket.OPEN) {
+          this.sendHeartbeat();
+        } else {
+          wsLogger.warn("心跳检查失败: 连接状态异常");
+        }
+      }, this.heartbeatInterval);
+    }, 3000);
   }
 
   /** 队列处理循环 */
@@ -1209,6 +1212,10 @@ export class XyzwWebSocketClient {
 
   /** 清理定时器 */
   _clearTimers() {
+    if (this.heartbeatFirstTimer) {
+      clearTimeout(this.heartbeatFirstTimer);
+      this.heartbeatFirstTimer = null;
+    }
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;

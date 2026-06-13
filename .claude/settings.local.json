@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(node tmp_heartbeat_race_check.cjs)",
+      "Bash(echo \"exit=$?\")",
+      "Bash(node -e \"console.log\\(''type=''+\\(require\\(''./package.json''\\).type||''commonjs''\\)\\)\")",
+      "Bash(node --check src/utils/xyzwWebSocket.js)",
+      "Bash(node --check src/utils/xyzwLegionWarWebSocket.js)"
+    ]
+  }
+}
