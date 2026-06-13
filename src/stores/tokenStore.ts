@@ -13,6 +13,7 @@ import {
   setAuthUserRateLimiterCallback,
   scheduleAuthUserRequest,
 } from "@/utils/token";
+import { isTokenExpiredError, isTokenExpiredCloseCode } from "@/utils/tokenExpirationDetector";
 import { emitPlus, $emit } from "./events/index.js";
 import router from "@/router";
 
@@ -431,9 +432,8 @@ export const useTokenStore = defineStore("tokens", () => {
         return;
       }
       if (message.error) {
-        const errText = String(message.error).toLowerCase();
         gameLogger.warn(`消息处理跳过 [${tokenId}]:`, message.error);
-        if (errText.includes("token") && errText.includes("expired")) {
+        if (isTokenExpiredError(message)) {
           const conn = wsConnections.value[tokenId];
           if (conn) {
             conn.status = "error";
@@ -455,6 +455,28 @@ export const useTokenStore = defineStore("tokens", () => {
           }
         }
         return;
+      }
+
+      // 额外检查：服务端可能仅通过数字错误码表示过期（不带 error 文本）
+      if (message.code && isTokenExpiredError(message)) {
+        wsLogger.warn(`检测到基于错误码的Token过期 [${tokenId}]: code=${message.code}`);
+        const conn = wsConnections.value[tokenId];
+        if (conn) {
+          conn.status = "error";
+          conn.lastError = {
+            timestamp: new Date().toISOString(),
+            error: `token expired (code=${message.code})`,
+          };
+        }
+        const gameToken = gameTokens.value.find((t) => t.id === tokenId);
+        if (gameToken) {
+          const refreshed = await attemptTokenRefresh(tokenId);
+          if (!refreshed) {
+            wsLogger.error(
+              `Token 已过期且无法自动刷新，请重新导入 [${tokenId}]`,
+            );
+          }
+        }
       }
 
       const cmd = message.cmd?.toLowerCase();
@@ -800,6 +822,16 @@ export const useTokenStore = defineStore("tokens", () => {
           if (event.code === 1006 && !conn.connectedAt) {
             wsLogger.warn(`检测到握手失败(1006)，尝试刷新Token [${tokenId}]`);
             // 强制刷新并重连
+            await attemptTokenRefresh(tokenId, true);
+          }
+          // 服务端通过关闭码表示Token过期/鉴权失败（1008 Policy Violation 等）
+          else if (isTokenExpiredCloseCode(event.code)) {
+            wsLogger.warn(`检测到服务端拒绝连接(code=${event.code})，尝试刷新Token [${tokenId}]`);
+            conn.status = "error";
+            conn.lastError = {
+              timestamp: new Date().toISOString(),
+              error: `connection rejected (code=${event.code})`,
+            };
             await attemptTokenRefresh(tokenId, true);
           }
         }

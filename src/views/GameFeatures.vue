@@ -68,6 +68,7 @@ import { ref, computed, onMounted, onUnmounted, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useMessage } from "naive-ui";
 import { useTokenStore } from "@/stores/tokenStore";
+import { isTokenExpiredError } from "@/utils/tokenExpirationDetector";
 import { CloudDone } from "@vicons/ionicons5";
 
 const router = useRouter();
@@ -277,8 +278,7 @@ watch(
   (cur) => {
     if (!cur) return;
     if (cur.status === "error" && cur.lastError) {
-      const err = String(cur.lastError.error || "").toLowerCase();
-      if (err.includes("token") && err.includes("expired")) {
+      if (isTokenExpiredError(cur.lastError)) {
         const importMethod = tokenStore.selectedToken?.importMethod;
         if (
           importMethod === "url" ||
