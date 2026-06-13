@@ -135,13 +135,16 @@ export class DataReader {
   }
 }
 
-let _shared = new Uint8Array(524288); // 512 KB initial buffer
+const INITIAL_BUFFER_SIZE = 524288; // 512 KB initial buffer per writer
 
 export class DataWriter {
   constructor() {
     this.position = 0;
     this._view = null;
-    this.data = _shared;
+    // Each DataWriter owns its buffer. A module-level shared buffer would be
+    // clobbered when multiple encodes (e.g. concurrent WebSocket sends) write
+    // into it, corrupting in-flight messages.
+    this.data = new Uint8Array(INITIAL_BUFFER_SIZE);
   }
 
   get dataView() {
@@ -152,19 +155,19 @@ export class DataWriter {
   }
 
   reset() {
-    this.data = _shared;
+    // Reuse this instance's own buffer; just rewind.
     this._view = null;
     this.position = 0;
   }
 
   ensureBuffer(size) {
-    if (this.position + size <= _shared.byteLength) return;
-    const prev = _shared;
+    if (this.position + size <= this.data.byteLength) return;
+    const prev = this.data;
     const need = this.position + size;
-    const nextLen = Math.max(Math.floor((_shared.byteLength * 12) / 10), need);
-    _shared = new Uint8Array(nextLen);
-    _shared.set(prev, 0);
-    this.data = _shared;
+    const nextLen = Math.max(Math.floor((prev.byteLength * 12) / 10), need);
+    const next = new Uint8Array(nextLen);
+    next.set(prev, 0);
+    this.data = next;
     this._view = null;
   }
 

@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(node ./test/bonBufferIsolation.test.js)",
+      "Bash(echo \"exit=$?\")",
+      "Bash(npm install:*)",
+      "Bash(echo \"exit=$PIPESTATUS[0]\")",
+      "Bash(node -e \"import\\(''./src/utils/bonProtocol.js''\\).then\\(m=>{const o={a:1,b:''hi'',c:[1,2,3],d:{x:true,y:''z''}};const dec=m.bon.decode\\(m.bon.encode\\(o\\)\\);const ok=JSON.stringify\\(dec\\)===JSON.stringify\\(o\\);console.log\\(ok?''ROUNDTRIP_OK'':''ROUNDTRIP_FAIL ''+JSON.stringify\\(dec\\)\\);process.exit\\(ok?0:1\\);}\\).catch\\(e=>{console.error\\(e\\);process.exit\\(2\\);}\\)\")",
+      "Bash(node -e \"import\\(''./src/utils/bonProtocol.js''\\).then\\(m=>{const x=m.getEnc\\(''x''\\);const A=m.g_utils.encode\\({cmd:''a'',v:111,note:''first''}\\);const B=m.g_utils.encode\\({cmd:''b'',v:222,note:''second''}\\);const decA=m.bon.decode\\(x.decrypt\\(A\\)\\);const ok=decA&&decA.cmd===''a''&&decA.v===111&&decA.note===''first'';console.log\\(ok?''ENCRYPTED_PATH_OK'':''ENCRYPTED_PATH_FAIL ''+JSON.stringify\\(decA\\)\\);process.exit\\(ok?0:1\\);}\\).catch\\(e=>{console.error\\(e\\);process.exit\\(2\\);}\\)\")",
+      "Bash(npx eslint:*)",
+      "Bash(echo \"eslint_exit=$PIPESTATUS[0]\")",
+      "Bash(node -e \"import\\(''./src/utils/bonProtocol.js''\\).then\\(m=>{const x=m.getEnc\\(''x''\\);const A=m.g_utils.encode\\({cmd:''a'',v:111,note:''first''}\\);const B=m.g_utils.encode\\({cmd:''b'',v:222,note:''second''}\\);const decA=m.bon.decode\\(x.decrypt\\(new Uint8Array\\(A\\)\\)\\);const ok=decA&&decA.cmd===''a''&&decA.v===111&&decA.note===''first'';console.log\\(ok?''ENCRYPTED_PATH_OK'':''ENCRYPTED_PATH_FAIL ''+JSON.stringify\\(decA\\)\\);process.exit\\(ok?0:1\\);}\\).catch\\(e=>{console.error\\(e\\);process.exit\\(2\\);}\\)\")",
+      "Bash(npm run:*)",
+      "Bash(echo \"build_exit=$PIPESTATUS[0]\")"
+    ]
+  }
+}
