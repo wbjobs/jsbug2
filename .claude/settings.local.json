@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(node ./test/connectionRace.js)",
+      "Bash(echo \"exit code: $?\")",
+      "Bash(echo \"test exit: $?\")",
+      "Bash(npm run:*)",
+      "Bash(echo \"build exit: $PIPESTATUS[0]\")",
+      "Bash(node ./test/_checkSfc.mjs)",
+      "Bash(echo \"sfc-check exit: $?\")",
+      "Bash(node --check src/utils/batch/connectionManager.js)",
+      "Bash(echo \"cm-check exit: $?\")",
+      "Bash(cd:*)"
+    ]
+  }
+}

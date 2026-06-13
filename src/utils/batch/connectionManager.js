@@ -48,6 +48,10 @@ export function createConnectionManager({ tokenStore, batchSettings, addLog }) {
     return false;
   };
 
+  // 单飞(single-flight)守卫：tokenId -> 正在进行的建连 Promise。
+  // 同一 token 的并发 ensureConnection 复用同一次建连，防止竞态导致重复创建连接。
+  const pendingConnects = new Map();
+
   /**
    * 确保连接建立
    * @param {string} tokenId - Token ID
@@ -73,38 +77,53 @@ export function createConnectionManager({ tokenStore, batchSettings, addLog }) {
         type: "info",
       });
 
-      tokenStore.createWebSocketConnection(
-        tokenId,
-        latestToken.token,
-        latestToken.wsUrl
-      );
-      connected = await waitForConnection(tokenId);
+      // 单飞(single-flight)：同一 token 的并发请求复用同一次建连，避免“检查状态”
+      // 与“创建连接”之间的竞态导致重复创建连接、旧连接泄漏与消息重复处理。
+      let connecting = pendingConnects.get(tokenId);
+      if (!connecting) {
+        connecting = (async () => {
+          tokenStore.createWebSocketConnection(
+            tokenId,
+            latestToken.token,
+            latestToken.wsUrl
+          );
+          let ok = await waitForConnection(tokenId);
 
-      if (!connected && maxRetries > 0) {
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `连接超时，尝试重连...`,
-          type: "warning",
-        });
+          if (!ok && maxRetries > 0) {
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `连接超时，尝试重连...`,
+              type: "warning",
+            });
 
-        tokenStore.closeWebSocketConnection(tokenId);
-        await new Promise((r) => setTimeout(r, batchSettings.reconnectDelay));
+            tokenStore.closeWebSocketConnection(tokenId);
+            await new Promise((r) =>
+              setTimeout(r, batchSettings.reconnectDelay)
+            );
 
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `正在重连...`,
-          type: "info",
-        });
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `正在重连...`,
+              type: "info",
+            });
 
-        const refreshedToken = tokens.find((t) => t.id === tokenId);
-        tokenStore.createWebSocketConnection(
-          tokenId,
-          refreshedToken.token,
-          refreshedToken.wsUrl
-        );
+            const refreshedToken = tokens.find((t) => t.id === tokenId);
+            tokenStore.createWebSocketConnection(
+              tokenId,
+              refreshedToken.token,
+              refreshedToken.wsUrl
+            );
 
-        connected = await waitForConnection(tokenId);
+            ok = await waitForConnection(tokenId);
+          }
+
+          return ok;
+        })();
+        pendingConnects.set(tokenId, connecting);
+        connecting.finally(() => pendingConnects.delete(tokenId));
       }
+
+      connected = await connecting;
 
       if (!connected) {
         // 连接失败，释放槽位
