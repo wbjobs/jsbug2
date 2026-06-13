@@ -441,6 +441,7 @@ export class XyzwWebSocketClient {
     this.sendQueue = [];
     this.sendQueueTimer = null;
     this.heartbeatTimer = null;
+    this.heartbeatDelayTimer = null;
     this.heartbeatInterval = heartbeatMs;
     this.sendCache = $CacheManager.getCache(this.url, { timeout: 1000 });
 
@@ -901,24 +902,51 @@ export class XyzwWebSocketClient {
 
   /** =============== 内部方法 =============== */
 
-  /** 设置心跳 */
+  /** 设置心跳（自调度 setTimeout 链，避免 setInterval + setTimeout 竞态） */
   _setupHeartbeat() {
-    // 延迟3秒后开始发送第一个心跳，避免连接刚建立就发送
-    setTimeout(() => {
+    this._clearHeartbeat();
+
+    // 延迟3秒后发送首次心跳，避免连接刚建立就发送
+    this.heartbeatDelayTimer = setTimeout(() => {
+      this.heartbeatDelayTimer = null;
       if (this.connected && this.socket?.readyState === WebSocket.OPEN) {
         wsLogger.debug("开始发送首次心跳");
         this.sendHeartbeat();
       }
+      // 首次心跳后启动周期性调度（每次 sendHeartbeat 完成后再调度下一次，杜绝并发）
+      this._scheduleNextHeartbeat();
     }, 3000);
+  }
 
-    // 设置定期心跳
-    this.heartbeatTimer = setInterval(() => {
+  /** 调度下一次心跳（自调度链，替代 setInterval） */
+  _scheduleNextHeartbeat() {
+    this._clearHeartbeatTimer();
+    this.heartbeatTimer = setTimeout(() => {
       if (this.connected && this.socket?.readyState === WebSocket.OPEN) {
         this.sendHeartbeat();
       } else {
         wsLogger.warn("心跳检查失败: 连接状态异常");
       }
+      // 无论本次发送成功与否，都继续调度下一次
+      this._scheduleNextHeartbeat();
     }, this.heartbeatInterval);
+  }
+
+  /** 清除定期心跳定时器 */
+  _clearHeartbeatTimer() {
+    if (this.heartbeatTimer) {
+      clearTimeout(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+
+  /** 清除所有心跳定时器（含首次延迟） */
+  _clearHeartbeat() {
+    if (this.heartbeatDelayTimer) {
+      clearTimeout(this.heartbeatDelayTimer);
+      this.heartbeatDelayTimer = null;
+    }
+    this._clearHeartbeatTimer();
   }
 
   /** 队列处理循环 */
@@ -1209,10 +1237,7 @@ export class XyzwWebSocketClient {
 
   /** 清理定时器 */
   _clearTimers() {
-    if (this.heartbeatTimer) {
-      clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
-    }
+    this._clearHeartbeat();
     if (this.sendQueueTimer) {
       clearInterval(this.sendQueueTimer);
       this.sendQueueTimer = null;

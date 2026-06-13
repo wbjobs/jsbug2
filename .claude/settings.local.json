@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npx eslint:*)",
+      "Bash(node --check src/utils/xyzwWebSocket.js)",
+      "Bash(node --check src/utils/xyzwLegionWarWebSocket.js)",
+      "Bash(npx vite:*)"
+    ]
+  }
+}
