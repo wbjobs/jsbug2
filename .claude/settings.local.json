@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(mkdir -p node_modules/lz4js)",
+      "Bash(printf '%s\\\\n' '{\"\"name\"\":\"\"lz4js\"\",\"\"version\"\":\"\"0.2.0\"\",\"\"type\"\":\"\"module\"\",\"\"main\"\":\"\"index.js\"\"}')",
+      "Bash(printf '%s\\\\n' 'export default { compress: \\(b\\) => b, decompress: \\(b\\) => b };')",
+      "Bash(node jsbug2-verify.mjs)"
+    ]
+  }
+}
