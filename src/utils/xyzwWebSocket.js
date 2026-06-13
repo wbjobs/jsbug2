@@ -1003,34 +1003,6 @@ export class XyzwWebSocketClient {
 
   /** 处理 Promise 响应 */
   _handlePromiseResponse(packet) {
-    // 优先使用resp字段进行响应匹配（新的正确方式）
-    if (packet.resp !== undefined && this.promises[packet.resp]) {
-      const promiseData = this.promises[packet.resp];
-      delete this.promises[packet.resp];
-
-      // 获取响应数据，优先使用 rawData（ProtoMsg 自动解码），然后 decodedBody（手动解码），最后 body
-      const responseBody =
-        packet.rawData !== undefined
-          ? packet.rawData
-          : packet.decodedBody !== undefined
-            ? packet.decodedBody
-            : packet.body;
-
-      if (packet.code === 0 || packet.code === undefined) {
-        promiseData.resolve(responseBody || packet);
-      } else {
-        // 获取错误描述
-        const errorDesc =
-          errorCodeMap[packet.code] || packet.hint || "未知错误";
-
-        promiseData.reject(
-          new Error(`服务器错误: ${packet.code} - ${errorDesc}`),
-        );
-      }
-      return;
-    }
-
-    // 兼容旧的基于cmd名称的匹配方式（保留为向后兼容）
     const cmd = packet.cmd;
     if (!cmd) return;
     const respCmdKey = typeof cmd === "string" ? cmd.toLowerCase() : cmd;
@@ -1172,38 +1144,57 @@ export class XyzwWebSocketClient {
       originalCmds = [originalCmds]; // 转换为数组
     }
 
-    // 查找对应的 Promise - 遍历所有等待中的 Promise（向后兼容）
+    // 基于 cmd 名称查找所有候选的 Promise
+    const candidates = [];
     for (const [requestId, promiseData] of Object.entries(this.promises)) {
-      // 检查 Promise 是否匹配当前响应的任一原始命令
       if (originalCmds.includes(promiseData.originalCmd)) {
-        delete this.promises[requestId];
-
-        // 获取响应数据，优先使用 rawData（ProtoMsg 自动解码），然后 decodedBody（手动解码），最后 body
-        const responseBody =
-          packet.rawData !== undefined
-            ? packet.rawData
-            : packet.decodedBody !== undefined
-              ? packet.decodedBody
-              : packet.body;
-
-        // 附加原始命令名到响应对象
-        if (responseBody && typeof responseBody === "object") {
-          responseBody._originalCmd = promiseData.originalCmd;
-        }
-
-        if (packet.code === 0 || packet.code === undefined) {
-          promiseData.resolve(responseBody || packet);
-        } else {
-          // 获取错误描述
-          const errorDesc =
-            errorCodeMap[packet.code] || packet.hint || "未知错误";
-
-          promiseData.reject(
-            new Error(`服务器错误: ${packet.code} - ${errorDesc}`),
-          );
-        }
-        break;
+        candidates.push({ requestId, promiseData });
       }
+    }
+
+    if (candidates.length === 0) return;
+
+    // 选择最佳匹配：
+    // - 只有 1 个候选 → 直接使用
+    // - 多个候选（同一 cmd 的并发请求）→ 优先用 resp 字段精确匹配，否则取最早的
+    let matched;
+    if (candidates.length === 1) {
+      matched = candidates[0];
+    } else {
+      matched =
+        candidates.find(
+          (c) =>
+            typeof packet.resp === "number" &&
+            packet.resp > 0 &&
+            Number(c.requestId) === packet.resp,
+        ) || candidates[0];
+    }
+
+    delete this.promises[matched.requestId];
+
+    // 获取响应数据，优先使用 rawData（ProtoMsg 自动解码），然后 decodedBody（手动解码），最后 body
+    const responseBody =
+      packet.rawData !== undefined
+        ? packet.rawData
+        : packet.decodedBody !== undefined
+          ? packet.decodedBody
+          : packet.body;
+
+    // 附加原始命令名到响应对象
+    if (responseBody && typeof responseBody === "object") {
+      responseBody._originalCmd = matched.promiseData.originalCmd;
+    }
+
+    if (packet.code === 0 || packet.code === undefined) {
+      matched.promiseData.resolve(responseBody || packet);
+    } else {
+      // 获取错误描述
+      const errorDesc =
+        errorCodeMap[packet.code] || packet.hint || "未知错误";
+
+      matched.promiseData.reject(
+        new Error(`服务器错误: ${packet.code} - ${errorDesc}`),
+      );
     }
   }
 

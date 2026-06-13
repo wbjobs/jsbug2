@@ -577,29 +577,10 @@
  
    /** 处理 Promise 响应 */
    _handlePromiseResponse(packet) {
-     // 优先使用resp字段进行响应匹配（新的正确方式）
-     if (packet.resp !== undefined && this.promises[packet.resp]) {
-       const promiseData = this.promises[packet.resp]
-       delete this.promises[packet.resp]
- 
-       // 获取响应数据，优先使用 rawData（ProtoMsg 自动解码），然后 decodedBody（手动解码），最后 body
-       const responseBody = packet.rawData !== undefined ? packet.rawData :
-         packet.decodedBody !== undefined ? packet.decodedBody :
-           packet.body
- 
-       if (packet.code === 0 || packet.code === undefined) {
-         promiseData.resolve(responseBody || packet)
-       } else {
-         promiseData.reject(new Error(`服务器错误: ${packet.code} - ${packet.hint || '未知错误'}`))
-       }
-       return
-     }
- 
-     // 兼容旧的基于cmd名称的匹配方式（保留为向后兼容）
      const cmd = packet.cmd
      if (!cmd) return
      const respCmdKey = typeof cmd === 'string' ? cmd.toLowerCase() : cmd
- 
+
      // 命令到响应的映射 - 处理响应命令与原始命令不匹配的情况
      const responseToCommandMap = {
        // 1:1 响应映射（优先级高）
@@ -635,11 +616,11 @@
        'fight_starttowerresp': 'fight_starttower',
        'evotowerinforesp': 'evotower_getinfo',
        'evotower_fightresp': 'evotower_fight',
-     'item_openpackresp': 'item_openpack',
+       'item_openpackresp': 'item_openpack',
        // 咸王宝库
        'matchteam_getroleteaminforesp': 'matchteam_getroleteaminfo',
        'bosstower_getinforesp': 'bosstower_getinfo',
-       'bosstower_startbossreso': 'bosstower_startboss',
+       'bosstower_startbossresp': 'bosstower_startboss',
        'bosstower_startboxresp': 'bosstower_startbox',
        'discount_getdiscountinforesp': 'discount_getdiscountinfo',
        // 升星相关响应映射
@@ -662,13 +643,13 @@
        // 特殊响应映射 - 有些命令有独立响应，有些用同步响应
        'task_claimdailyrewardresp': 'task_claimdailyreward',
        'task_claimweekrewardresp': 'task_claimweekreward',
- 
+
        // 同步响应映射（优先级低）
        'syncresp': ['system_mysharecallback', 'task_claimdailypoint'],
        'syncrewardresp': ['system_buygold', 'discount_claimreward', 'card_claimreward',
          'artifact_lottery', 'genie_sweep', 'genie_buysweep', 'system_signinreward', 'dungeon_selecthero']
      }
- 
+
      // 获取原始命令名（支持一对一和一对多映射）
      // 使用小写进行映射匹配，兼容服务端大小写差异
      let originalCmds = responseToCommandMap[respCmdKey]
@@ -677,25 +658,40 @@
      } else if (typeof originalCmds === 'string') {
        originalCmds = [originalCmds] // 转换为数组
      }
- 
-     // 查找对应的 Promise - 遍历所有等待中的 Promise（向后兼容）
+
+     // 基于 cmd 名称查找所有候选的 Promise
+     const candidates = []
      for (const [requestId, promiseData] of Object.entries(this.promises)) {
-       // 检查 Promise 是否匹配当前响应的任一原始命令
        if (originalCmds.includes(promiseData.originalCmd)) {
-         delete this.promises[requestId]
- 
-         // 获取响应数据，优先使用 rawData（ProtoMsg 自动解码），然后 decodedBody（手动解码），最后 body
-         const responseBody = packet.rawData !== undefined ? packet.rawData :
-           packet.decodedBody !== undefined ? packet.decodedBody :
-             packet.body
- 
-         if (packet.code === 0 || packet.code === undefined) {
-           promiseData.resolve(responseBody || packet)
-         } else {
-           promiseData.reject(new Error(`服务器错误: ${packet.code} - ${packet.hint || '未知错误'}`))
-         }
-         break
+         candidates.push({ requestId, promiseData })
        }
+     }
+
+     if (candidates.length === 0) return
+
+     // 选择最佳匹配：
+     // - 只有 1 个候选 → 直接使用
+     // - 多个候选（同一 cmd 的并发请求）→ 优先用 resp 字段精确匹配，否则取最早的
+     let matched
+     if (candidates.length === 1) {
+       matched = candidates[0]
+     } else {
+       matched = candidates.find(c =>
+         typeof packet.resp === 'number' && packet.resp > 0 && Number(c.requestId) === packet.resp
+       ) || candidates[0]
+     }
+
+     delete this.promises[matched.requestId]
+
+     // 获取响应数据，优先使用 rawData（ProtoMsg 自动解码），然后 decodedBody（手动解码），最后 body
+     const responseBody = packet.rawData !== undefined ? packet.rawData :
+       packet.decodedBody !== undefined ? packet.decodedBody :
+         packet.body
+
+     if (packet.code === 0 || packet.code === undefined) {
+       matched.promiseData.resolve(responseBody || packet)
+     } else {
+       matched.promiseData.reject(new Error(`服务器错误: ${packet.code} - ${packet.hint || '未知错误'}`))
      }
    }
  
