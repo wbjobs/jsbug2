@@ -172,8 +172,17 @@ const getTodayStartSec = () => {
   return Math.floor(d.getTime() / 1000);
 };
 const isTodayAvailable = (lastTimeSec) => {
-  if (!lastTimeSec || typeof lastTimeSec !== "number") return true;
-  return lastTimeSec < getTodayStartSec();
+  // 仅 null/undefined 表示从未执行过，可用
+  if (lastTimeSec === null || lastTimeSec === undefined) return true;
+
+  const ts = Number(lastTimeSec);
+  if (isNaN(ts)) return true;
+
+  // 0 表示已执行但未记录具体时间，视为已完成，不可用
+  if (ts === 0) return false;
+
+  // 记录时间 >= 今天零点 → 今天已做过 → 不可用
+  return ts < getTodayStartSec();
 };
 
 const topUpMonthly = (type) => {

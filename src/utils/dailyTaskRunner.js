@@ -27,14 +27,23 @@ const pickArenaTargetId = (targets) => {
 };
 
 const isTodayAvailable = (statisticsTime) => {
-  if (!statisticsTime) return true;
+  // 仅 null/undefined 表示从未执行过，可用
+  if (statisticsTime === null || statisticsTime === undefined) return true;
 
-  // 如果有时间戳，检查是否为今天
-  const today = new Date().toDateString();
-  //系统返回得时间戳是秒，要转换成毫秒
-  const recordDate = new Date(statisticsTime * 1000).toDateString();
+  const ts = Number(statisticsTime);
+  if (isNaN(ts)) return true;
 
-  return today !== recordDate;
+  // 0 表示已执行但未记录具体时间，视为已完成，不可用
+  if (ts === 0) return false;
+
+  // 系统返回的时间戳是秒，转换成毫秒后与今天零点比较
+  // 记录时间 >= 今天零点 → 今天已做过 → 不可用
+  // 记录时间 < 今天零点 → 是昨天或更早 → 可用
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  const recordTime = new Date(ts * 1000);
+
+  return recordTime < todayStart;
 };
 
 const getTodayBossId = () => {
