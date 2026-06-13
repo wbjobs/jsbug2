@@ -135,13 +135,13 @@ export class DataReader {
   }
 }
 
-let _shared = new Uint8Array(524288); // 512 KB initial buffer
+const INITIAL_BUFFER_SIZE = 4096; // 4 KB per instance
 
 export class DataWriter {
   constructor() {
     this.position = 0;
     this._view = null;
-    this.data = _shared;
+    this.data = new Uint8Array(INITIAL_BUFFER_SIZE);
   }
 
   get dataView() {
@@ -152,19 +152,18 @@ export class DataWriter {
   }
 
   reset() {
-    this.data = _shared;
-    this._view = null;
     this.position = 0;
+    this._view = null;
+    // keep current buffer, just reset position — avoids re-allocation
   }
 
   ensureBuffer(size) {
-    if (this.position + size <= _shared.byteLength) return;
-    const prev = _shared;
+    if (this.position + size <= this.data.byteLength) return;
+    const prev = this.data;
     const need = this.position + size;
-    const nextLen = Math.max(Math.floor((_shared.byteLength * 12) / 10), need);
-    _shared = new Uint8Array(nextLen);
-    _shared.set(prev, 0);
-    this.data = _shared;
+    const nextLen = Math.max(Math.floor((this.data.byteLength * 12) / 10), need);
+    this.data = new Uint8Array(nextLen);
+    this.data.set(prev, 0);
     this._view = null;
   }
 
