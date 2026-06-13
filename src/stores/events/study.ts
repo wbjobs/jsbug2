@@ -106,20 +106,36 @@ export const StudyPlugin = ({
     const { gameData, client } = data;
     // 更新状态为正在领取奖励
     gameData.value.studyStatus.status = 'claiming_rewards'
-    // 领取所有等级的奖励 (1-10)
+
+    if (!client) {
+      gameLogger.error('无法领取答题奖励：WebSocket 客户端不可用')
+      return
+    }
+
+    // 逐个领取等级奖励 (1-10)，并校验服务端响应。
+    // 使用 sendWithPromise 等待响应：code===0 视为成功，否则会 reject（含错误码描述，如“已领取”）。
+    // 逐个 await 可天然串行化请求，避免触发服务端限流，也保证响应能正确匹配到对应请求。
+    let claimedCount = 0
+    let skippedCount = 0
     for (let rewardId = 1; rewardId <= 10; rewardId++) {
       try {
-        client?.send('study_claimreward', {
-          rewardId: rewardId
-        })
-        await new Promise(resolve => setTimeout(resolve, 200))
-        gameLogger.verbose(`已发送奖励领取请求: rewardId=${rewardId}`)
+        const resp = await client.sendWithPromise('study_claimreward', { rewardId }, 5000)
+        claimedCount++
+        gameLogger.verbose(`奖励领取成功: rewardId=${rewardId}`, resp)
       } catch (error) {
-        gameLogger.error(`发送奖励领取请求失败 (rewardId=${rewardId}):`, error)
+        // 服务端返回错误码（如该等级奖励已领取/暂不可领取）或请求超时都会进入这里
+        skippedCount++
+        gameLogger.warn(
+          `奖励未领取 (rewardId=${rewardId}): ${error instanceof Error ? error.message : String(error)}`
+        )
+      }
+      // 节流，避免请求过快触发服务端限流
+      if (rewardId < 10) {
+        await sleep(200)
       }
     }
 
-    gameLogger.info('一键答题完成！已尝试领取所有奖励')
+    gameLogger.info(`一键答题完成！成功领取 ${claimedCount} 个奖励，${skippedCount} 个未领取（多为已领取或暂不可领取）`)
 
     // 更新状态为完成
     gameData.value.studyStatus.status = 'completed'

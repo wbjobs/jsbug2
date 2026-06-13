@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(node verify-study-claim.mjs)",
+      "Bash(cd:*)",
+      "Bash(npx tsc:*)",
+      "Bash(npx eslint:*)",
+      "Bash(echo \"ESLINT_EXIT=$?\")",
+      "Bash(./node_modules/.bin/eslint --fix src/stores/events/study.ts src/utils/xyzwWebSocket.js)"
+    ]
+  }
+}
