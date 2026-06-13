@@ -107,19 +107,19 @@ export const StudyPlugin = ({
     // 更新状态为正在领取奖励
     gameData.value.studyStatus.status = 'claiming_rewards'
     // 领取所有等级的奖励 (1-10)
+    let claimedCount = 0;
     for (let rewardId = 1; rewardId <= 10; rewardId++) {
       try {
-        client?.send('study_claimreward', {
-          rewardId: rewardId
-        })
-        await new Promise(resolve => setTimeout(resolve, 200))
-        gameLogger.verbose(`已发送奖励领取请求: rewardId=${rewardId}`)
+        await client?.sendWithPromise('study_claimreward', { rewardId }, 5000);
+        claimedCount++;
+        gameLogger.verbose(`奖励领取成功: rewardId=${rewardId}`);
       } catch (error) {
-        gameLogger.error(`发送奖励领取请求失败 (rewardId=${rewardId}):`, error)
+        gameLogger.warn(`奖励领取失败 (rewardId=${rewardId}): ${error.message}`);
       }
+      await sleep(200);
     }
 
-    gameLogger.info('一键答题完成！已尝试领取所有奖励')
+    gameLogger.info(`一键答题完成！成功领取 ${claimedCount}/10 个奖励`);
 
     // 更新状态为完成
     gameData.value.studyStatus.status = 'completed'

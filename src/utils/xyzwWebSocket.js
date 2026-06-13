@@ -1046,6 +1046,7 @@ export class XyzwWebSocketClient {
       legionwar_getgoldmonthwarrankresp: "legionwar_getgoldmonthwarrank",
       nightmare_getroleinforesp: "nightmare_getroleinfo",
       studyresp: "study_startgame",
+      study_claimrewardresp: "study_claimreward",
       role_getroleinforesp: "role_getroleinfo",
       hero_recruitresp: "hero_recruit",
       friend_batchresp: "friend_batch",
