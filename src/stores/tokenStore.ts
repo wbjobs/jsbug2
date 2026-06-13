@@ -5,6 +5,7 @@ import { computed, ref } from "vue";
 import { g_utils, ProtoMsg } from "@/utils/bonProtocol";
 import { gameLogger, tokenLogger, wsLogger } from "@/utils/logger";
 import { XyzwWebSocketClient } from "@/utils/xyzwWebSocket";
+import { isTokenExpiredMessage } from "@/utils/tokenExpiry";
 
 import useIndexedDB from "@/hooks/useIndexedDB";
 import { generateRandomSeed } from "@/utils/randomSeed";
@@ -430,30 +431,36 @@ export const useTokenStore = defineStore("tokens", () => {
         gameLogger.warn(`消息处理跳过 [${tokenId}]: 无效消息`);
         return;
       }
-      if (message.error) {
-        const errText = String(message.error).toLowerCase();
-        gameLogger.warn(`消息处理跳过 [${tokenId}]:`, message.error);
-        if (errText.includes("token") && errText.includes("expired")) {
-          const conn = wsConnections.value[tokenId];
-          if (conn) {
-            conn.status = "error";
-            conn.lastError = {
-              timestamp: new Date().toISOString(),
-              error: "token expired",
-            };
-          }
+      // 检测 Token 过期 / 需要重新登录（以服务器错误码为准，文本仅作兜底）
+      if (isTokenExpiredMessage(message)) {
+        gameLogger.warn(
+          `检测到Token过期，触发刷新 [${tokenId}]:`,
+          message.error ?? `code=${message.code}`,
+        );
+        const conn = wsConnections.value[tokenId];
+        if (conn) {
+          conn.status = "error";
+          conn.lastError = {
+            timestamp: new Date().toISOString(),
+            error: "token expired",
+          };
+        }
 
-          const gameToken = gameTokens.value.find((t) => t.id === tokenId);
-          if (gameToken) {
-            // 调用统一的Token刷新逻辑
-            const refreshed = await attemptTokenRefresh(tokenId);
-            if (!refreshed) {
-              wsLogger.error(
-                `Token 已过期且无法自动刷新，请重新导入 [${tokenId}]`,
-              );
-            }
+        const gameToken = gameTokens.value.find((t) => t.id === tokenId);
+        if (gameToken) {
+          // 调用统一的Token刷新逻辑
+          const refreshed = await attemptTokenRefresh(tokenId);
+          if (!refreshed) {
+            wsLogger.error(
+              `Token 已过期且无法自动刷新，请重新导入 [${tokenId}]`,
+            );
           }
         }
+        return;
+      }
+
+      if (message.error) {
+        gameLogger.warn(`消息处理跳过 [${tokenId}]:`, message.error);
         return;
       }
 
