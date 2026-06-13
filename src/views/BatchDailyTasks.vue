@@ -4687,6 +4687,8 @@ const queryRecipientInfo = async () => {
     type: "info",
   });
 
+  let querySlotAcquired = false;
+
   try {
     // 确保WebSocket连接
     addLog({
@@ -4696,7 +4698,8 @@ const queryRecipientInfo = async () => {
     });
 
     // 使用现有的ensureConnection函数，它已经包含了重连机制
-    await ensureConnection(firstTokenId);
+    const connResult = await ensureConnection(firstTokenId);
+    querySlotAcquired = connResult.slotAcquired;
 
     addLog({
       time: new Date().toLocaleTimeString(),
@@ -4817,10 +4820,16 @@ const queryRecipientInfo = async () => {
   } finally {
     isQueryingRecipient.value = false;
 
+    // 仅在 ensureConnection 获取了新槽位时才释放，避免双重释放
+    if (querySlotAcquired) {
+      tokenStore.closeWebSocketConnection(firstTokenId);
+      releaseConnectionSlot();
+    }
+
     // 记录查询完成
     addLog({
       time: new Date().toLocaleTimeString(),
-      message: `=== 查询操作完成 ===`,
+      message: `=== 查询操作完成 (队列: ${connectionQueue.active}/${batchSettings.maxActive}) ===`,
       type: "info",
     });
   }
@@ -5567,10 +5576,12 @@ const ensureConnection = async (tokenId, maxRetries = 2) => {
 
   let status = tokenStore.getWebSocketStatus(tokenId);
   let connected = status === "connected";
+  let slotAcquired = false;
 
   if (!connected) {
     // 等待连接槽位，限制并发连接数
     await waitForConnectionSlot();
+    slotAcquired = true;
 
     addLog({
       time: new Date().toLocaleTimeString(),
@@ -5602,6 +5613,11 @@ const ensureConnection = async (tokenId, maxRetries = 2) => {
       });
 
       const refreshedToken = tokens.value.find((t) => t.id === tokenId);
+      if (!refreshedToken) {
+        releaseConnectionSlot();
+        slotAcquired = false;
+        throw new Error(`Token not found on retry: ${tokenId}`);
+      }
       tokenStore.createWebSocketConnection(
         tokenId,
         refreshedToken.token,
@@ -5614,6 +5630,7 @@ const ensureConnection = async (tokenId, maxRetries = 2) => {
     if (!connected) {
       // 连接失败，释放槽位
       releaseConnectionSlot();
+      slotAcquired = false;
       throw new Error("连接失败 (重试后仍超时)");
     }
   }
@@ -5641,14 +5658,21 @@ const ensureConnection = async (tokenId, maxRetries = 2) => {
       tokenStore.setBattleVersion(res.battleData.version);
     }
   } catch (e) {
+    // 初始化失败：关闭连接并释放槽位，避免资源泄漏
+    tokenStore.closeWebSocketConnection(tokenId);
+    if (slotAcquired) {
+      releaseConnectionSlot();
+      slotAcquired = false;
+    }
     addLog({
       time: new Date().toLocaleTimeString(),
-      message: `初始化数据失败: ${e.message}`,
-      type: "warning",
+      message: `初始化数据失败，已释放连接槽位: ${e.message}`,
+      type: "error",
     });
+    throw new Error(`初始化数据失败: ${e.message}`);
   }
 
-  return true;
+  return { connected: true, slotAcquired };
 };
 
 const createTaskDeps = () => ({
@@ -5785,6 +5809,7 @@ const startBatch = async () => {
       if (shouldStop.value) break;
 
       const token = tokens.value.find((t) => t.id === tokenId);
+      let slotAcquired = false;
 
       try {
         if (retryCount === 0) {
@@ -5801,7 +5826,8 @@ const startBatch = async () => {
           });
         }
 
-        await ensureConnection(tokenId);
+        const connResult = await ensureConnection(tokenId);
+        slotAcquired = connResult.slotAcquired;
 
         // Create runner with delay settings
         const runner = new DailyTaskRunner(tokenStore, {
@@ -5844,14 +5870,17 @@ const startBatch = async () => {
           });
         }
       } finally {
-        // 完成后关闭连接并释放槽位
-        tokenStore.closeWebSocketConnection(tokenId);
-        releaseConnectionSlot();
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `${token.name} 连接已关闭  (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
-          type: "info",
-        });
+        // 仅在 ensureConnection 获取了新槽位时才释放，避免双重释放
+        if (slotAcquired) {
+          tokenStore.closeWebSocketConnection(tokenId);
+          releaseConnectionSlot();
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `${token.name} 连接已关闭  (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
+            type: "info",
+          });
+        }
+        slotAcquired = false;
       }
     }
   });

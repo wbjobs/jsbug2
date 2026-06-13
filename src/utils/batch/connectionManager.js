@@ -62,10 +62,12 @@ export function createConnectionManager({ tokenStore, batchSettings, addLog }) {
 
     let status = tokenStore.getWebSocketStatus(tokenId);
     let connected = status === "connected";
+    let slotAcquired = false;
 
     if (!connected) {
       // 等待连接槽位，限制并发连接数
       await waitForConnectionSlot();
+      slotAcquired = true;
 
       addLog({
         time: new Date().toLocaleTimeString(),
@@ -97,6 +99,11 @@ export function createConnectionManager({ tokenStore, batchSettings, addLog }) {
         });
 
         const refreshedToken = tokens.find((t) => t.id === tokenId);
+        if (!refreshedToken) {
+          releaseConnectionSlot();
+          slotAcquired = false;
+          throw new Error(`Token not found on retry: ${tokenId}`);
+        }
         tokenStore.createWebSocketConnection(
           tokenId,
           refreshedToken.token,
@@ -109,6 +116,7 @@ export function createConnectionManager({ tokenStore, batchSettings, addLog }) {
       if (!connected) {
         // 连接失败，释放槽位
         releaseConnectionSlot();
+        slotAcquired = false;
         throw new Error("连接失败 (重试后仍超时)");
       }
     }
@@ -136,14 +144,21 @@ export function createConnectionManager({ tokenStore, batchSettings, addLog }) {
         tokenStore.setBattleVersion(res.battleData.version);
       }
     } catch (e) {
+      // 初始化失败：关闭连接并释放槽位，避免资源泄漏
+      tokenStore.closeWebSocketConnection(tokenId);
+      if (slotAcquired) {
+        releaseConnectionSlot();
+        slotAcquired = false;
+      }
       addLog({
         time: new Date().toLocaleTimeString(),
-        message: `初始化数据失败: ${e.message}`,
-        type: "warning",
+        message: `初始化数据失败，已释放连接槽位: ${e.message}`,
+        type: "error",
       });
+      throw new Error(`初始化数据失败: ${e.message}`);
     }
 
-    return true;
+    return { connected: true, slotAcquired };
   };
 
   /**
