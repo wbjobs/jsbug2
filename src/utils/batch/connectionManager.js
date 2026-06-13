@@ -5,6 +5,9 @@
 // 全局连接队列控制 - 限制并发连接数
 export const connectionQueue = { active: 0 };
 
+// 正在进行的连接 Promise，用于去重同一 tokenId 的并发 ensureConnection 调用
+const _pendingConnections = new Map();
+
 /**
  * 创建连接管理器
  * @param {object} options - 配置选项
@@ -55,6 +58,30 @@ export function createConnectionManager({ tokenStore, batchSettings, addLog }) {
    * @param {number} maxRetries - 最大重试次数
    */
   const ensureConnection = async (tokenId, tokens, maxRetries = 2) => {
+    // 去重：如果同一个 tokenId 已有正在进行的连接，直接等待其结果
+    const existing = _pendingConnections.get(tokenId);
+    if (existing) {
+      return existing;
+    }
+
+    const connectionPromise = _doEnsureConnection(tokenId, tokens, maxRetries);
+    _pendingConnections.set(tokenId, connectionPromise);
+
+    try {
+      const result = await connectionPromise;
+      return result;
+    } finally {
+      // 只有当 map 中的 promise 还是我们自己时才清除（防止被替换的情况）
+      if (_pendingConnections.get(tokenId) === connectionPromise) {
+        _pendingConnections.delete(tokenId);
+      }
+    }
+  };
+
+  /**
+   * 实际的连接建立逻辑（被 ensureConnection 的 dedup wrapper 调用）
+   */
+  const _doEnsureConnection = async (tokenId, tokens, maxRetries) => {
     const latestToken = tokens.find((t) => t.id === tokenId);
     if (!latestToken) {
       throw new Error(`Token not found: ${tokenId}`);

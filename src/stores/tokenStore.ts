@@ -87,7 +87,11 @@ export const tokenGroups = useLocalStorage<TokenGroup[]>("tokenGroups", []);
  */
 export const useTokenStore = defineStore("tokens", () => {
   const wsConnections = ref<WebCtx>({}); // WebSocket连接状态
-  const connectionLocks = ref<LockCtx>({}); // 连接操作锁，防止竞态条件
+  const connectionLocks = ref<LockCtx>({}); // 连接操作锁，防止竞态条件（保留用于监控/调试）
+
+  // 真正的原子互斥锁：基于 Promise 链，保证同一 tokenId+operation 串行执行
+  // 每个锁条目保存 resolve 函数，释放时调用以唤醒下一个等待者
+  const _lockChains = new Map<string, { promise: Promise<void>; resolve: () => void }>();
 
   // 游戏数据存储
   const gameData = ref({
@@ -606,27 +610,44 @@ export const useTokenStore = defineStore("tokens", () => {
     "session_" + Date.now() + "_" + Math.random().toString(36).substr(2, 9);
   const currentSessionId = generateSessionId();
 
-  // 获取连接锁
+  // 获取连接锁（基于 Promise 链的原子互斥）
   const acquireConnectionLock = async (
     tokenId: string,
     operation = "connect",
-  ) => {
+  ): Promise<boolean> => {
     const lockKey = `${tokenId}_${operation}`;
-    const connect = connectionLocks.value;
-    if (connect[lockKey]) {
+    const LOCK_TIMEOUT = 10_000;
+
+    // 1. 原子地链入队列：取当前队尾，创建新队尾
+    const prev = _lockChains.get(lockKey);
+
+    let myResolve!: () => void;
+    const myPromise = new Promise<void>((r) => { myResolve = r; });
+    const myEntry = { promise: myPromise, resolve: myResolve };
+    _lockChains.set(lockKey, myEntry);
+
+    // 2. 等待前一个 holder 释放（带超时）
+    if (prev) {
       wsLogger.debug(`等待连接锁释放: ${tokenId} (${operation})`);
-      // 等待现有操作完成，最多等待10秒
-      let attempts = 0;
-      while (connect[lockKey] && attempts < 100) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        attempts++;
-      }
-      if (connect[lockKey]) {
+      let timedOut = false;
+      const timer = setTimeout(() => { timedOut = true; myResolve(); }, LOCK_TIMEOUT);
+      try {
+        await prev.promise;
+      } catch { /* 前一个 reject 不影响我们 */ }
+      clearTimeout(timer);
+
+      if (timedOut) {
         wsLogger.warn(`连接锁等待超时: ${tokenId} (${operation})`);
+        // 超时后从链中移除自己，让下一个能直接获取
+        if (_lockChains.get(lockKey) === myEntry) {
+          _lockChains.delete(lockKey);
+        }
         return false;
       }
     }
-    connect[lockKey] = {
+
+    // 3. 记录锁信息（用于监控/调试）
+    connectionLocks.value[lockKey] = {
       tokenId,
       operation,
       timestamp: Date.now(),
@@ -639,10 +660,20 @@ export const useTokenStore = defineStore("tokens", () => {
   // 释放连接锁
   const releaseConnectionLock = (tokenId: string, operation = "connect") => {
     const lockKey = `${tokenId}_${operation}`;
-    if (connectionLocks.value[lockKey]) {
-      delete connectionLocks.value[lockKey];
-      wsLogger.connectionLock(tokenId, operation, false);
+
+    // 清除监控记录
+    delete connectionLocks.value[lockKey];
+
+    // 推进 Promise 链：resolve 当前持有者的 promise，唤醒下一个等待者
+    const current = _lockChains.get(lockKey);
+    if (current) {
+      current.resolve();
+      // 只有当前 entry 还在队尾时才移除（如果有下一个等待者，它已经替换了队尾）
+      if (_lockChains.get(lockKey) === current) {
+        _lockChains.delete(lockKey);
+      }
     }
+    wsLogger.connectionLock(tokenId, operation, false);
   };
 
   // 更新跨标签页连接状态
@@ -704,7 +735,21 @@ export const useTokenStore = defineStore("tokens", () => {
     }
 
     try {
-      // 2. 检查跨标签页连接状态
+      // 2. 获取锁后二次检查：防止 check-then-act 竞态
+      //    另一个并发调用可能已经在我们等锁期间完成了连接
+      const existingConn = wsConnections.value[tokenId];
+      if (existingConn) {
+        const existingStatus = existingConn.status;
+        if (existingStatus === "connected" || existingStatus === "connecting") {
+          wsLogger.debug(
+            `获取锁后发现已有连接(${existingStatus})，跳过创建: ${tokenId}`,
+          );
+          releaseConnectionLock(tokenId, "connect");
+          return existingConn.client ?? null;
+        }
+      }
+
+      // 3. 检查跨标签页连接状态
       const crossTabState = checkCrossTabConnection(tokenId);
       if (crossTabState) {
         wsLogger.debug(`跳过创建，其他标签页已有连接: ${tokenId}`);
@@ -712,16 +757,16 @@ export const useTokenStore = defineStore("tokens", () => {
         return null;
       }
 
-      // 3. 更新跨标签页状态为连接中
+      // 4. 更新跨标签页状态为连接中
       updateCrossTabConnectionState(tokenId, "connecting");
 
-      // 4. 如果存在现有连接，先优雅关闭
+      // 5. 如果存在现有连接，先优雅关闭
       if (wsConnections.value[tokenId]) {
         wsLogger.debug(`优雅关闭现有连接: ${tokenId}`);
         await closeWebSocketConnectionAsync(tokenId);
       }
 
-      // 5. 解析token
+      // 6. 解析token
       const parseResult = parseBase64Token(base64Token);
       let actualToken;
       if (parseResult.success) {
@@ -733,7 +778,7 @@ export const useTokenStore = defineStore("tokens", () => {
           throw new Error(`Token无效: ${parseResult.error}`);
         }
       }
-      // 6. 构建WebSocket URL
+      // 7. 构建WebSocket URL
       const baseWsUrl = `wss://xxz-xyzw.hortorgames.com/agent?p=${encodeURIComponent(actualToken)}&e=x&lang=chinese`;
 
       const wsUrl = customWsUrl || baseWsUrl;
