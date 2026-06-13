@@ -4817,10 +4817,14 @@ const queryRecipientInfo = async () => {
   } finally {
     isQueryingRecipient.value = false;
 
+    // 释放 ensureConnection 占用的连接槽位并关闭连接，避免槽位泄漏导致批量任务卡死
+    tokenStore.closeWebSocketConnection(firstTokenId);
+    releaseConnectionSlot();
+
     // 记录查询完成
     addLog({
       time: new Date().toLocaleTimeString(),
-      message: `=== 查询操作完成 ===`,
+      message: `=== 查询操作完成，连接已关闭 (队列: ${connectionQueue.active}/${batchSettings.maxActive}) ===`,
       type: "info",
     });
   }
