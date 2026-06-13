@@ -27,14 +27,19 @@ const pickArenaTargetId = (targets) => {
 };
 
 const isTodayAvailable = (statisticsTime) => {
-  if (!statisticsTime) return true;
+  // 未提供数据（null/undefined）视为今日可用（例如全新账号从未执行过）
+  if (statisticsTime === null || statisticsTime === undefined) return true;
 
-  // 如果有时间戳，检查是否为今天
-  const today = new Date().toDateString();
-  //系统返回得时间戳是秒，要转换成毫秒
-  const recordDate = new Date(statisticsTime * 1000).toDateString();
+  // 0、负数或非数字属于无效时间戳：保守地视为不可用，避免重复执行浪费道具
+  if (typeof statisticsTime !== "number" || statisticsTime <= 0) return false;
 
-  return today !== recordDate;
+  // 系统返回的时间戳是秒，转换为今日 0 点（秒）进行比较
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const todayStartSec = Math.floor(today.getTime() / 1000);
+
+  // 记录时间早于今日 0 点 => 今日可用；今日或未来的时间戳 => 已完成（不可用）
+  return statisticsTime < todayStartSec;
 };
 
 const getTodayBossId = () => {

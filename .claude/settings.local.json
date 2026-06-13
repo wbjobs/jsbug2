@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(node ./test/isTodayAvailable.repro.mjs)",
+      "Bash(echo \"exit=$?\")",
+      "Bash(node --check src/utils/dailyTaskRunner.js)",
+      "Bash(npx eslint:*)",
+      "Bash(echo \"eslint_exit=$PIPESTATUS[0]\")"
+    ]
+  }
+}
